@@ -10,6 +10,14 @@ npm start
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The server binds to loopback only. Set `PORT` to use a different port.
 
+## Standalone preview
+
+Open `standalone.html` directly in a browser; it contains the complete game, styles, and scripts and does not require a server or installed dependencies. The file is generated from the source files, so regenerate it after making changes:
+
+```sh
+npm run build:standalone
+```
+
 ## Controls
 
 - **WASD / arrow keys:** move

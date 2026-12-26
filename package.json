@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check game.js && node --check src/logic.js && node --check server.js",
+    "build:standalone": "node scripts/build-standalone.mjs",
+    "check": "node --check game.js && node --check src/logic.js && node --check server.js && node --check scripts/build-standalone.mjs",
     "test": "node --test"
   }
 }
