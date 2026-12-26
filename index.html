@@ -3,16 +3,83 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mistral-OSRS Scaffold</title>
+    <title>Mistral-OSRS: The Sunken Crypt</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <main>
-      <h1>Mistral-OSRS Scaffold</h1>
-      <p>Move with WASD or arrow keys. Attack the training dummy with Space.</p>
-      <canvas id="game" width="720" height="480"></canvas>
-      <p id="status">Hits: 0</p>
+    <main class="game-shell">
+      <header class="game-header">
+        <div>
+          <p class="eyebrow">An original browser RPG</p>
+          <h1>Mistral-OSRS</h1>
+          <p class="subtitle">Explore the realm. Master the crypt.</p>
+        </div>
+        <span class="badge">Barrows-style minigame</span>
+      </header>
+
+      <section class="game-layout">
+        <div class="play-column">
+          <div class="canvas-frame">
+            <canvas id="game" width="960" height="540" aria-label="Mistral-OSRS game world"></canvas>
+          </div>
+          <div class="canvas-actions" aria-label="Game actions">
+            <button id="attack-button" type="button">Attack <kbd>Space</kbd></button>
+            <button id="interact-button" type="button">Interact <kbd>E</kbd></button>
+            <button id="potion-button" type="button">Drink potion <kbd>Q</kbd></button>
+          </div>
+        </div>
+
+        <aside class="sidebar">
+          <section class="panel character-panel">
+            <div class="panel-heading">
+              <h2>Adventurer</h2>
+              <span id="location">Emerald Vale</span>
+            </div>
+            <div class="level-line"><strong id="level">Level 1</strong><span id="xp-text">0 / 100 XP</span></div>
+            <div class="bar xp-bar"><span id="xp-bar"></span></div>
+            <div class="level-line"><strong>Health</strong><span id="hp-text">100 / 100</span></div>
+            <div class="bar hp-bar"><span id="hp-bar"></span></div>
+            <dl class="stats-grid">
+              <div><dt>Gold</dt><dd id="gold">0</dd></div>
+              <div><dt>Potions</dt><dd id="potions">2</dd></div>
+              <div><dt>Sigils</dt><dd id="sigils">0 / 3</dd></div>
+              <div><dt>Star iron</dt><dd id="relics">0</dd></div>
+            </dl>
+          </section>
+
+          <section class="panel objective-panel">
+            <h2>Current objective</h2>
+            <p id="objective">Explore Emerald Vale and find the crypt entrance.</p>
+          </section>
+
+          <section class="panel controls-panel">
+            <h2>Controls</h2>
+            <ul>
+              <li><kbd>WASD</kbd> or <kbd>Arrows</kbd><span>Move</span></li>
+              <li><kbd>Space</kbd> or <kbd>J</kbd><span>Attack</span></li>
+              <li><kbd>E</kbd><span>Interact</span></li>
+              <li><kbd>Q</kbd><span>Drink potion</span></li>
+              <li><kbd>Esc</kbd><span>Close dialog</span></li>
+            </ul>
+          </section>
+        </aside>
+      </section>
+
+      <footer>
+        <p>Original code, characters, and pixel-art-style visuals. No external game assets are used.</p>
+        <span id="save-status">Progress saves in this browser</span>
+      </footer>
     </main>
+
+    <div id="dialog" class="dialog" hidden>
+      <section class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <p class="eyebrow">Adventure log</p>
+        <h2 id="dialog-title">Message</h2>
+        <p id="dialog-text"></p>
+        <button id="dialog-close" type="button">Continue</button>
+      </section>
+    </div>
+
     <script type="module" src="game.js"></script>
   </body>
 </html>

@@ -1,9 +1,12 @@
 {
   "name": "mistral-osrs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check game.js"
+    "start": "node server.js",
+    "build:standalone": "node scripts/build-standalone.mjs",
+    "check": "node --check game.js && node --check src/logic.js && node --check server.js && node --check scripts/build-standalone.mjs",
+    "test": "node --test"
   }
 }
