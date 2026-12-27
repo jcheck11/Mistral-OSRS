@@ -292,6 +292,37 @@ footer p {
   line-height: 1.6;
 }
 
+.panel > h2 + .stats-grid {
+  margin-top: 0;
+}
+
+.progress-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  align-items: start;
+  margin-top: 14px;
+}
+
+.dialog-options {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.dialog-options:empty {
+  display: none;
+}
+
+.dialog-options button {
+  text-align: left;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 @media (max-width: 1000px) {
   .game-layout {
     grid-template-columns: 1fr;

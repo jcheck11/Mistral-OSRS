@@ -26,6 +26,25 @@
             <button id="attack-button" type="button">Attack <kbd>Space</kbd></button>
             <button id="interact-button" type="button">Interact <kbd>E</kbd></button>
             <button id="potion-button" type="button">Drink potion <kbd>Q</kbd></button>
+            <button id="eat-button" type="button">Eat fish <kbd>F</kbd></button>
+          </div>
+          <div class="progress-panels">
+            <section class="panel">
+              <h2>Skills</h2>
+              <dl id="skills" class="stats-grid"></dl>
+            </section>
+
+            <section class="panel">
+              <h2>Pack and gear</h2>
+              <dl class="stats-grid">
+                <div><dt>Logs</dt><dd id="logs">0</dd></div>
+                <div><dt>Ore</dt><dd id="ore">0</dd></div>
+                <div><dt>Raw fish</dt><dd id="raw-fish">0</dd></div>
+                <div><dt>Cooked fish</dt><dd id="cooked-fish">0</dd></div>
+                <div><dt>Weapon</dt><dd id="weapon">Worn sword</dd></div>
+                <div><dt>Armour</dt><dd id="armour">Traveller garb</dd></div>
+              </dl>
+            </section>
           </div>
         </div>
 
@@ -57,8 +76,9 @@
             <ul>
               <li><kbd>WASD</kbd> or <kbd>Arrows</kbd><span>Move</span></li>
               <li><kbd>Space</kbd> or <kbd>J</kbd><span>Attack</span></li>
-              <li><kbd>E</kbd><span>Interact</span></li>
+              <li><kbd>E</kbd><span>Interact, chop, mine, fish</span></li>
               <li><kbd>Q</kbd><span>Drink potion</span></li>
+              <li><kbd>F</kbd><span>Eat cooked fish</span></li>
               <li><kbd>Esc</kbd><span>Close dialog</span></li>
             </ul>
           </section>
@@ -76,6 +96,7 @@
         <p class="eyebrow">Adventure log</p>
         <h2 id="dialog-title">Message</h2>
         <p id="dialog-text"></p>
+        <div id="dialog-options" class="dialog-options"></div>
         <button id="dialog-close" type="button">Continue</button>
       </section>
     </div>

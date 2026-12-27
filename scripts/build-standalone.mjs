@@ -6,14 +6,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFile(path.join(root, file), 'utf8');
 
 const logic = (await read('src/logic.js')).replace(/^export\s+/gm, '');
+const content = (await read('src/content.js')).replace(/^export\s+/gm, '');
 const game = (await read('game.js'))
-  .replace(/^import\s*\{[\s\S]*?\}\s*from '\.\/src\/logic\.js';\s*/m, '')
+  .replace(/^import\s*\{[^}]*\}\s*from '\.\/src\/(?:logic|content)\.js';\s*/gm, '')
   .replace(/^export\s+/gm, '');
 const css = await read('styles.css');
 let html = await read('index.html');
 
-if (game.includes("from './src/logic.js'")) throw new Error('Standalone build could not resolve the game import');
-const script = `${logic}\n${game}`.replace(/<\/script/gi, '<\\/script');
+if (/^import\s/m.test(game)) throw new Error('Standalone build could not resolve the game imports');
+const script = `${logic}\n${content}\n${game}`.replace(/<\/script/gi, '<\\/script');
 const styleTag = `<style>\n${css}\n</style>`;
 const scriptTag = `<script>\n${script}\n</script>`;
 const stylesheet = '<link rel="stylesheet" href="styles.css" />';

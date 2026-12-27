@@ -6,15 +6,35 @@ import {
   clamp,
   createRng,
   distance,
+  distanceToSegment,
   findOpenCells,
   findPath,
   generateMaze,
   grantXp,
+  hasLineOfSight,
   isWallAt,
   targetsInRange,
   worldToCell,
   xpForNextLevel,
 } from './src/logic.js';
+import {
+  ARMOURS,
+  FISH_HEAL,
+  MAX_SKILL_LEVEL,
+  POTION_PRICE,
+  QUESTS,
+  SELL_PRICES,
+  SKILLS,
+  WEAPONS,
+  burnChance,
+  canAfford,
+  describeCost,
+  gatherDuration,
+  grantSkillXp,
+  payCost,
+  questStatus,
+  skillXpForNextLevel,
+} from './src/content.js';
 
 const canvas = document.querySelector('#game');
 const context = canvas.getContext('2d');
@@ -34,11 +54,21 @@ const ui = {
   dialog: document.querySelector('#dialog'),
   dialogTitle: document.querySelector('#dialog-title'),
   dialogText: document.querySelector('#dialog-text'),
+  dialogOptions: document.querySelector('#dialog-options'),
+  dialogClose: document.querySelector('#dialog-close'),
+  skills: document.querySelector('#skills'),
+  logs: document.querySelector('#logs'),
+  ore: document.querySelector('#ore'),
+  rawFish: document.querySelector('#raw-fish'),
+  cookedFish: document.querySelector('#cooked-fish'),
+  weapon: document.querySelector('#weapon'),
+  armour: document.querySelector('#armour'),
 };
 
 const OVERWORLD_WIDTH = 1600;
 const OVERWORLD_HEIGHT = 1000;
 const SAVE_KEY = 'mistral-osrs-save-v1';
+const ROAD = [{ x: 300, y: 500 }, { x: 650, y: 500 }, { x: 950, y: 350 }, { x: 1320, y: 220 }];
 const keys = new Set();
 const camera = { x: 0, y: 0 };
 const floaters = [];
@@ -56,8 +86,22 @@ const player = {
   gold: 0,
   attackCooldown: 0,
   facing: { x: 1, y: 0 },
-  inventory: { potions: 2, sigils: 0, starIron: 0 },
+  inventory: { potions: 2, sigils: 0, starIron: 0, logs: 0, ore: 0, rawFish: 0, cookedFish: 0 },
+  skills: Object.fromEntries(Object.keys(SKILLS).map((key) => [key, { level: 1, xp: 0 }])),
+  weapon: 0,
+  armour: 0,
+  quest: 0,
+  records: { slimes: 0, cryptClears: 0, mossjaw: 0 },
 };
+const skillFields = {};
+for (const [key, skill] of Object.entries(SKILLS)) {
+  const row = document.createElement('div');
+  const label = document.createElement('dt');
+  skillFields[key] = document.createElement('dd');
+  label.textContent = skill.name;
+  row.append(label, skillFields[key]);
+  ui.skills.append(row);
+}
 let enemyId = 0;
 let mode = 'overworld';
 let crypt = null;
@@ -67,6 +111,8 @@ let attackAnimation = 0;
 let message = '';
 let messageUntil = 0;
 let dialogOpen = false;
+let dialogOpenedAt = 0;
+let activity = null;
 let lastSave = 0;
 
 function makeEnemy(name, x, y, options = {}) {
@@ -94,6 +140,7 @@ function makeEnemy(name, x, y, options = {}) {
     attackCooldown: 0,
     think: 0,
     path: [],
+    respawnDelay: options.respawnDelay || 20000,
     respawnAt: 0,
   };
 }
@@ -119,23 +166,44 @@ function createOverworld() {
     const rock = { x: 60 + random() * (OVERWORLD_WIDTH - 120), y: 60 + random() * (OVERWORLD_HEIGHT - 120), radius: 10 + random() * 10 };
     if (distance(rock, player) > 90 && distance(rock, { x: 1320, y: 220 }) > 110 && distance(rock, { x: 430, y: 500 }) > 80 && distance(rock, { x: 590, y: 630 }) > 80) rocks.push(rock);
   }
+  const pond = { x: 1050, y: 760, radiusX: 150, radiusY: 90 };
+  const npc = { x: 430, y: 500, name: 'Mira', color: '#8c5b8f', talked: false };
+  const smith = { x: 560, y: 400, name: 'Torben', color: '#7a5230' };
+  const campfire = { x: 400, y: 600 };
+  const entrance = { x: 1320, y: 220 };
+  const dummy = { x: 590, y: 630, radius: 20, hp: 9999, maxHp: 9999 };
+  const enemies = [
+    makeEnemy('Moss slime', 730, 450, { hp: 34, damage: 5, xp: 35, gold: 8, kind: 'slime' }),
+    makeEnemy('Moss slime', 820, 540, { hp: 34, damage: 5, xp: 35, gold: 8, kind: 'slime' }),
+    makeEnemy('Vale rat', 970, 390, { hp: 42, damage: 7, speed: 110, xp: 48, gold: 12, radius: 14, kind: 'rat' }),
+    makeEnemy('Vale rat', 1080, 480, { hp: 42, damage: 7, speed: 110, xp: 48, gold: 12, radius: 14, kind: 'rat' }),
+    makeEnemy('Stoneback beetle', 760, 790, { hp: 65, damage: 9, speed: 65, xp: 70, gold: 20, radius: 19, kind: 'beetle' }),
+    makeEnemy('Stoneback beetle', 1190, 670, { hp: 65, damage: 9, speed: 65, xp: 70, gold: 20, radius: 19, kind: 'beetle' }),
+    makeEnemy('Moss slime', 1370, 430, { hp: 34, damage: 5, xp: 35, gold: 8, kind: 'slime' }),
+    makeEnemy('Old Mossjaw', 1420, 840, { hp: 280, damage: 17, speed: 78, xp: 350, gold: 150, radius: 30, kind: 'mossjaw', respawnDelay: 90000 }),
+  ];
+  const shore = 60;
+  // Scenery must not block the road, the pond and its shore, or anything that stands in the world.
+  const clearings = [
+    ...[npc, smith, campfire, dummy].map((spot) => ({ ...spot, radius: 45 })),
+    { x: entrance.x - 75, y: entrance.y + 70, radius: 30 },
+    ...enemies.map((enemy) => ({ x: enemy.homeX, y: enemy.homeY, radius: enemy.radius + 20 })),
+  ];
+  const isClear = (item) => clearings.every((spot) => distance(item, spot) >= item.radius + spot.radius)
+    && ROAD.slice(1).every((point, index) => distanceToSegment(item, ROAD[index], point) >= item.radius + 37)
+    && ((item.x - pond.x) / (pond.radiusX + shore + item.radius)) ** 2 + ((item.y - pond.y) / (pond.radiusY + shore + item.radius)) ** 2 >= 1;
+  const asResource = (item) => ({ ...item, remaining: 3, readyAt: 0 });
   return {
-    trees,
-    rocks,
+    trees: trees.filter(isClear).map(asResource),
+    rocks: rocks.filter((rock) => isClear(rock) && trees.every((tree) => distance(rock, tree) >= rock.radius + tree.radius)).map(asResource),
     decorations,
-    pond: { x: 1050, y: 760, radiusX: 150, radiusY: 90 },
-    npc: { x: 430, y: 500, name: 'Mira', talked: false },
-    entrance: { x: 1320, y: 220 },
-    dummy: { x: 590, y: 630, radius: 20, hp: 9999, maxHp: 9999 },
-    enemies: [
-      makeEnemy('Moss slime', 730, 450, { hp: 34, damage: 5, xp: 35, gold: 8, kind: 'slime' }),
-      makeEnemy('Moss slime', 820, 540, { hp: 34, damage: 5, xp: 35, gold: 8, kind: 'slime' }),
-      makeEnemy('Vale rat', 970, 390, { hp: 42, damage: 7, speed: 110, xp: 48, gold: 12, radius: 14, kind: 'rat' }),
-      makeEnemy('Vale rat', 1080, 480, { hp: 42, damage: 7, speed: 110, xp: 48, gold: 12, radius: 14, kind: 'rat' }),
-      makeEnemy('Stoneback beetle', 760, 790, { hp: 65, damage: 9, speed: 65, xp: 70, gold: 20, radius: 19, kind: 'beetle' }),
-      makeEnemy('Stoneback beetle', 1190, 670, { hp: 65, damage: 9, speed: 65, xp: 70, gold: 20, radius: 19, kind: 'beetle' }),
-      makeEnemy('Moss slime', 1370, 430, { hp: 34, damage: 5, xp: 35, gold: 8, kind: 'slime' }),
-    ],
+    pond,
+    npc,
+    smith,
+    campfire,
+    entrance,
+    dummy,
+    enemies,
   };
 }
 
@@ -146,11 +214,22 @@ function showMessage(text, duration = 2400) {
   messageUntil = elapsed + duration;
 }
 
-function showDialog(title, text) {
+function showDialog(title, text, options = []) {
   dialogOpen = true;
+  dialogOpenedAt = performance.now();
+  activity = null;
   ui.dialogTitle.textContent = title;
   ui.dialogText.textContent = text;
+  ui.dialogOptions.replaceChildren(...options.map((option) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = option.label;
+    button.disabled = Boolean(option.disabled);
+    button.addEventListener('click', option.action);
+    return button;
+  }));
   ui.dialog.hidden = false;
+  ui.dialogClose.focus();
   keys.clear();
 }
 
@@ -162,9 +241,15 @@ function closeDialog() {
 function updateObjective() {
   if (mode === 'overworld') {
     ui.location.textContent = 'Emerald Vale';
-    ui.objective.textContent = overworld.npc.talked
-      ? 'Enter the Sunken Crypt in the northeast and recover its three sigils.'
-      : 'Explore Emerald Vale, speak with Mira, and find the crypt entrance.';
+    const quest = QUESTS[player.quest];
+    if (!overworld.npc.talked) {
+      ui.objective.textContent = 'Explore Emerald Vale, speak with Mira, and find the crypt entrance.';
+    } else if (!quest) {
+      ui.objective.textContent = 'Champion of Emerald Vale. Raise your skills and brave the crypt for more star iron.';
+    } else {
+      const status = questStatus(quest, player.records, player.inventory);
+      ui.objective.textContent = status.complete ? `${quest.title}: return to Mira for your reward.` : `${quest.title}: ${status.text}.`;
+    }
     return;
   }
   ui.location.textContent = 'The Sunken Crypt';
@@ -189,6 +274,13 @@ function updateHud() {
   ui.potions.textContent = String(player.inventory.potions);
   ui.sigils.textContent = `${player.inventory.sigils} / 3`;
   ui.relics.textContent = String(player.inventory.starIron);
+  for (const key of ['logs', 'ore', 'rawFish', 'cookedFish']) ui[key].textContent = String(player.inventory[key]);
+  for (const [key, field] of Object.entries(skillFields)) {
+    const skill = player.skills[key];
+    field.textContent = skill.level >= MAX_SKILL_LEVEL ? `${skill.level} (max)` : `${skill.level} (${skill.xp} / ${skillXpForNextLevel(skill.level)})`;
+  }
+  ui.weapon.textContent = WEAPONS[player.weapon].name;
+  ui.armour.textContent = ARMOURS[player.armour].name;
 }
 
 function saveGame() {
@@ -202,6 +294,12 @@ function saveGame() {
       defense: player.defense,
       gold: player.gold,
       inventory: player.inventory,
+      skills: player.skills,
+      weapon: player.weapon,
+      armour: player.armour,
+      quest: player.quest,
+      records: player.records,
+      talked: overworld.npc.talked,
     }));
     ui.saveStatus.textContent = 'Progress saved';
     lastSave = elapsed;
@@ -222,11 +320,28 @@ function loadGame() {
     }
     if (Number.isFinite(saved.hp) && saved.hp > 0) player.hp = Math.min(saved.hp, player.maxHp);
     if (saved.inventory) {
-      for (const key of ['potions', 'starIron']) {
+      for (const key of ['potions', 'starIron', 'logs', 'ore', 'rawFish', 'cookedFish']) {
         if (Number.isFinite(saved.inventory[key]) && saved.inventory[key] >= 0) player.inventory[key] = saved.inventory[key];
       }
     }
     player.inventory.sigils = 0;
+    for (const key of Object.keys(SKILLS)) {
+      const skill = saved.skills?.[key];
+      if (Number.isInteger(skill?.level) && skill.level >= 1 && skill.level <= MAX_SKILL_LEVEL) player.skills[key].level = skill.level;
+      if (Number.isFinite(skill?.xp) && skill.xp >= 0) player.skills[key].xp = skill.xp;
+    }
+    if (WEAPONS[saved.weapon]) player.weapon = saved.weapon;
+    if (ARMOURS[saved.armour]) player.armour = saved.armour;
+    if (Number.isInteger(saved.quest) && saved.quest >= 0 && saved.quest <= QUESTS.length) player.quest = saved.quest;
+    if (saved.records) {
+      for (const key of Object.keys(player.records)) {
+        if (Number.isFinite(saved.records[key]) && saved.records[key] >= 0) player.records[key] = saved.records[key];
+      }
+    } else {
+      // Older saves did not track clears, but every star iron came from a cleared crypt.
+      player.records.cryptClears = player.inventory.starIron;
+    }
+    overworld.npc.talked = saved.talked === true;
   } catch {
     ui.saveStatus.textContent = 'Progress saves in this browser';
   }
@@ -299,7 +414,8 @@ function updateEffects(dt) {
 }
 
 function hurtPlayer(amount) {
-  const dealt = Math.max(1, Math.round(amount - player.defense));
+  const dealt = Math.max(1, Math.round(amount - player.defense - ARMOURS[player.armour].bonus));
+  activity = null;
   player.hp = Math.max(0, player.hp - dealt);
   addFloater(player.x, player.y - 32, `-${dealt}`, '#ff9a8f');
   if (player.hp <= 0) handleDeath();
@@ -323,6 +439,7 @@ function handleDeath() {
 }
 
 function defeatEnemy(enemy) {
+  const notes = [];
   enemy.dead = true;
   enemy.hp = 0;
   player.gold += enemy.gold;
@@ -331,22 +448,29 @@ function defeatEnemy(enemy) {
   if (mode === 'crypt') {
     if (enemy.guardian) {
       player.inventory.sigils += 1;
-      showMessage(`Sigil recovered (${player.inventory.sigils} / 3).`, 3200);
       if (player.inventory.sigils >= 3 && crypt.boss && !crypt.boss.active) {
         crypt.boss.active = true;
-        showMessage('The three sigils blaze. The Barrow King awakens!', 5000);
+        notes.push('The three sigils blaze. The Barrow King awakens!');
+      } else {
+        notes.push(`Sigil recovered (${player.inventory.sigils} / 3).`);
       }
     } else if (enemy.boss) {
       crypt.bossDefeated = true;
       showDialog('The Barrow King falls', 'The crypt falls silent. A reward chest has appeared beside the throne. Press E beside it to claim your star iron.');
     } else if (Math.random() < 0.25) {
       player.inventory.potions += 1;
-      showMessage('A healing potion was recovered.', 1800);
+      notes.push('A healing potion was recovered.');
     }
   } else {
-    enemy.respawnAt = elapsed + 20000;
+    enemy.respawnAt = elapsed + enemy.respawnDelay;
+    if (enemy.kind === 'slime') player.records.slimes += 1;
+    if (enemy.kind === 'mossjaw') {
+      player.records.mossjaw += 1;
+      notes.push('Old Mossjaw crashes to the ground!');
+    }
   }
-  if (levels > 0) showMessage(`Level ${player.level}! Health and damage increased.`, 3500);
+  if (levels > 0) notes.push(`Level ${player.level}! Health and damage increased.`);
+  if (notes.length > 0) showMessage(notes.join(' '), 2500 + notes.length * 1200);
   updateObjective();
   updateHud();
   saveGame();
@@ -354,14 +478,15 @@ function defeatEnemy(enemy) {
 
 function attack() {
   if (dialogOpen || player.attackCooldown > 0) return;
+  activity = null;
   player.attackCooldown = 360;
   attackAnimation = 180;
   const targets = mode === 'crypt'
-    ? crypt.enemies.filter((enemy) => !enemy.dead && (!enemy.boss || enemy.active))
+    ? crypt.enemies.filter((enemy) => !enemy.dead && (!enemy.boss || enemy.active) && hasLineOfSight(crypt.maze, player, enemy))
     : overworld.enemies.filter((enemy) => !enemy.dead);
   let hit = false;
   for (const target of targetsInRange(player, targets, 82)) {
-    const result = applyDamage(target, player.damage + Math.floor(Math.random() * 5) - 2);
+    const result = applyDamage(target, player.damage + WEAPONS[player.weapon].bonus + Math.floor(Math.random() * 5) - 2);
     hit = true;
     addFloater(target.x, target.y - target.radius - 12, `-${result.dealt}`, '#ffd27a');
     burst(target.x, target.y, '#e7c873');
@@ -393,10 +518,188 @@ function drinkPotion() {
   saveGame();
 }
 
+function eatFish() {
+  if (dialogOpen) return;
+  if (player.inventory.cookedFish <= 0) {
+    showMessage('You have no cooked fish.', 1200);
+    return;
+  }
+  if (player.hp >= player.maxHp) {
+    showMessage('Your health is already full.', 1200);
+    return;
+  }
+  player.inventory.cookedFish -= 1;
+  player.hp = Math.min(player.maxHp, player.hp + FISH_HEAL);
+  addFloater(player.x, player.y - 35, `+${FISH_HEAL}`, '#9ce6a0');
+  updateObjective();
+  updateHud();
+  saveGame();
+}
+
+function trainSkill(key, amount) {
+  if (grantSkillXp(player.skills[key], amount) > 0) showMessage(`${SKILLS[key].name} level ${player.skills[key].level}!`, 2500);
+}
+
+const GATHERING = {
+  tree: { skill: 'woodcutting', item: 'logs', xp: 20, text: '+1 log' },
+  rock: { skill: 'mining', item: 'ore', xp: 22, text: '+1 ore' },
+  pond: { skill: 'fishing', item: 'rawFish', xp: 20, text: '+1 raw fish' },
+  campfire: { skill: 'cooking', item: 'cookedFish', xp: 25, text: '+1 cooked fish' },
+};
+
+function startActivity(type, target) {
+  if (activity?.target === target) return;
+  if (type === 'campfire' && player.inventory.rawFish <= 0) {
+    showMessage('You need raw fish to cook. Try the pond to the east.', 1800);
+    return;
+  }
+  activity = { type, target, progress: 0, duration: gatherDuration(player.skills[GATHERING[type].skill].level) };
+}
+
+function updateActivity(dt) {
+  if (!activity) return;
+  activity.progress += dt;
+  if (activity.progress < activity.duration) return;
+  const { type, target } = activity;
+  const gathering = GATHERING[type];
+  const skill = player.skills[gathering.skill];
+  let finished = false;
+  if (type === 'campfire') {
+    player.inventory.rawFish -= 1;
+    finished = player.inventory.rawFish <= 0;
+  } else if (type !== 'pond') {
+    target.remaining -= 1;
+    if (target.remaining <= 0) {
+      target.readyAt = elapsed + 25000;
+      finished = true;
+    }
+  }
+  if (type === 'campfire' && Math.random() < burnChance(skill.level)) {
+    addFloater(player.x, player.y - 40, 'Burnt!', '#c9a08a');
+  } else {
+    player.inventory[gathering.item] += 1;
+    addFloater(player.x, player.y - 40, gathering.text, '#d9f0b0');
+    trainSkill(gathering.skill, gathering.xp);
+  }
+  activity.progress = 0;
+  activity.duration = gatherDuration(skill.level);
+  if (finished) activity = null;
+  updateObjective();
+  saveGame();
+}
+
+function restoreResources() {
+  for (const resource of [...overworld.trees, ...overworld.rocks]) {
+    if (resource.remaining <= 0 && elapsed >= resource.readyAt) resource.remaining = 3;
+  }
+}
+
+function talkToMira() {
+  const speaker = 'Mira, keeper of the vale';
+  if (!overworld.npc.talked) {
+    overworld.npc.talked = true;
+    player.inventory.potions += 1;
+    showDialog(speaker, `Welcome, adventurer. Take this potion. ${QUESTS[player.quest]?.brief || ''}`);
+  } else {
+    const quest = QUESTS[player.quest];
+    if (!quest) {
+      showDialog(speaker, 'The vale is safe because of you, champion. The crypt rearranges its tunnels each time you enter, so there is always more star iron to find.');
+      return;
+    }
+    const status = questStatus(quest, player.records, player.inventory);
+    if (!status.complete) {
+      showDialog(quest.title, `${quest.brief} Progress: ${status.text}.`);
+      return;
+    }
+    if (quest.items) payCost(player.inventory, quest.items);
+    const { gold = 0, xp = 0, potions = 0, starIron = 0 } = quest.reward;
+    player.gold += gold;
+    player.inventory.potions += potions;
+    player.inventory.starIron += starIron;
+    const levels = grantXp(player, xp);
+    player.quest += 1;
+    const rewards = [`${gold} gold`, `${xp} XP`];
+    if (potions) rewards.push(`${potions} potions`);
+    if (starIron) rewards.push(`${starIron} star iron`);
+    if (levels > 0) showMessage(`Level ${player.level}! Health and damage increased.`, 3500);
+    const next = QUESTS[player.quest];
+    showDialog(`Quest complete: ${quest.title}`, `${quest.done} You receive ${rewards.join(', ')}.${next ? ` ${next.brief}` : ''}`);
+  }
+  updateObjective();
+  saveGame();
+}
+
+function openForge(text = 'Bring me ore, logs and star iron, and I will forge you something worth carrying.') {
+  const refresh = (result) => {
+    updateObjective();
+    updateHud();
+    saveGame();
+    openForge(result);
+  };
+  const upgrade = (slot, list, stat) => {
+    const next = list[player[slot] + 1];
+    if (!next) return { label: `${list[player[slot]].name} (best available)`, disabled: true };
+    const wallet = { gold: player.gold, ...player.inventory };
+    return {
+      label: `Forge ${next.name} (+${next.bonus} ${stat}): ${describeCost(next.cost)}`,
+      disabled: !canAfford(wallet, next.cost),
+      action: () => {
+        const { gold = 0, ...materials } = next.cost;
+        player.gold -= gold;
+        payCost(player.inventory, materials);
+        player[slot] += 1;
+        refresh(`There. One ${next.name.toLowerCase()}, still warm from the anvil.`);
+      },
+    };
+  };
+  const sell = (item, name) => ({
+    label: `Sell all ${name} (${player.inventory[item]} for ${player.inventory[item] * SELL_PRICES[item]} gold)`,
+    disabled: player.inventory[item] <= 0,
+    action: () => {
+      player.gold += player.inventory[item] * SELL_PRICES[item];
+      player.inventory[item] = 0;
+      refresh('A fair trade.');
+    },
+  });
+  showDialog('Torben, the smith', text, [
+    upgrade('weapon', WEAPONS, 'damage'),
+    upgrade('armour', ARMOURS, 'defence'),
+    {
+      label: `Buy a healing potion: ${POTION_PRICE} gold`,
+      disabled: player.gold < POTION_PRICE,
+      action: () => {
+        player.gold -= POTION_PRICE;
+        player.inventory.potions += 1;
+        refresh('Drink it before you need it, not after.');
+      },
+    },
+    sell('logs', 'logs'),
+    sell('ore', 'ore'),
+  ]);
+}
+
+function nearestResource() {
+  let best = null;
+  const consider = (type, target, label) => {
+    const gap = distance(player, target) - target.radius;
+    if (target.remaining > 0 && gap < 42 && (!best || gap < best.gap)) best = { type, target, label, gap };
+  };
+  for (const tree of overworld.trees) consider('tree', tree, 'Chop tree');
+  for (const rock of overworld.rocks) consider('rock', rock, 'Mine rock');
+  if (best) return best;
+  const { pond } = overworld;
+  const reach = player.radius + 30;
+  const inReach = ((player.x - pond.x) / (pond.radiusX + reach)) ** 2 + ((player.y - pond.y) / (pond.radiusY + reach)) ** 2 < 1;
+  return inReach ? { type: 'pond', target: pond, label: 'Fish in the pond' } : null;
+}
+
 function nearestInteraction() {
   if (mode === 'overworld') {
     if (distance(player, overworld.entrance) < 95) return { type: 'entrance', label: 'Enter the Sunken Crypt' };
     if (distance(player, overworld.npc) < 80) return { type: 'npc', label: `Talk to ${overworld.npc.name}` };
+    if (distance(player, overworld.smith) < 80) return { type: 'smith', label: `Trade with ${overworld.smith.name}` };
+    if (distance(player, overworld.campfire) < 65) return { type: 'campfire', target: overworld.campfire, label: 'Cook fish on the campfire' };
+    return nearestResource();
   } else if (crypt) {
     if (distance(player, crypt.portal) < 75) return { type: 'exit', label: 'Return to Emerald Vale' };
     if (distance(player, crypt.chest) < 80) return { type: 'chest', label: crypt.bossDefeated ? 'Open the reward chest' : 'Inspect the sealed chest' };
@@ -414,15 +717,11 @@ function interact() {
   if (interaction.type === 'entrance') {
     enterCrypt();
   } else if (interaction.type === 'npc') {
-    if (!overworld.npc.talked) {
-      overworld.npc.talked = true;
-      player.inventory.potions += 1;
-      showDialog('Mira, keeper of the vale', 'The old crypt lies northeast. Its three guardians hold sigils that seal the Barrow King. Take this potion, adventurer — and bring back a piece of star iron if you can.');
-      updateObjective();
-      saveGame();
-    } else {
-      showDialog('Mira, keeper of the vale', 'The crypt rearranges its tunnels each time you enter. Watch the minimap, use your potions, and do not face the Barrow King without all three sigils.');
-    }
+    talkToMira();
+  } else if (interaction.type === 'smith') {
+    openForge();
+  } else if (GATHERING[interaction.type]) {
+    startActivity(interaction.type, interaction.target);
   } else if (interaction.type === 'exit') {
     const completed = crypt.chestOpened;
     leaveCrypt(completed);
@@ -434,8 +733,9 @@ function interact() {
       player.inventory.starIron += 1;
       player.inventory.potions += 1;
       player.gold += 500;
-      grantXp(player, 500);
-      showDialog('Crypt reward', 'You found 1 star iron, 500 gold, and a healing potion. The entrance portal will take you back to Emerald Vale.');
+      player.records.cryptClears += 1;
+      if (grantXp(player, 500) > 0) showMessage(`Level ${player.level}! Health and damage increased.`, 3500);
+      showDialog('Crypt reward', 'You found 1 star iron, 500 gold, 500 XP, and a healing potion. The entrance portal will take you back to Emerald Vale.');
       updateObjective();
       saveGame();
     } else {
@@ -498,6 +798,7 @@ function enterCrypt() {
     chest: { x: exitCenter.x - 32, y: exitCenter.y - 32, radius: 22 },
   };
   mode = 'crypt';
+  activity = null;
   player.inventory.sigils = 0;
   player.x = startCenter.x + 35;
   player.y = startCenter.y + 35;
@@ -531,10 +832,13 @@ function updateOverworld(dt) {
   if (keys.has('a') || keys.has('arrowleft')) dx -= 1;
   if (keys.has('d') || keys.has('arrowright')) dx += 1;
   if (dx || dy) {
+    activity = null;
     const length = Math.hypot(dx, dy);
     player.facing = { x: dx / length, y: dy / length };
     moveWithCollision(player, (dx / length) * 220 * dt / 1000, (dy / length) * 220 * dt / 1000);
   }
+  updateActivity(dt);
+  restoreResources();
   for (const enemy of overworld.enemies) {
     if (enemy.dead) {
       if (enemy.respawnAt && elapsed >= enemy.respawnAt) {
@@ -547,7 +851,8 @@ function updateOverworld(dt) {
     }
     enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt);
     const playerDistance = distance(enemy, player);
-    if (playerDistance < 280 && playerDistance > enemy.radius + player.radius) moveToward(enemy, player, enemy.speed * dt / 1000);
+    if (playerDistance >= 280) moveToward(enemy, { x: enemy.homeX, y: enemy.homeY }, enemy.speed * dt / 1000);
+    else if (playerDistance > enemy.radius + player.radius) moveToward(enemy, player, enemy.speed * dt / 1000);
     if (playerDistance < enemy.radius + player.radius + 12 && enemy.attackCooldown <= 0) {
       hurtPlayer(enemy.damage);
       enemy.attackCooldown = 1100;
@@ -590,7 +895,7 @@ function updateCrypt(dt) {
       target = enemy.path.length > 1 ? cellCenter(enemy.path[1]) : player;
     }
     if (distance(enemy, target) > 5) moveToward(enemy, target, enemy.speed * dt / 1000);
-    if (playerDistance < enemy.radius + player.radius + 12 && enemy.attackCooldown <= 0) {
+    if (playerDistance < enemy.radius + player.radius + 12 && enemy.attackCooldown <= 0 && hasLineOfSight(activeCrypt.maze, enemy, player)) {
       hurtPlayer(enemy.damage);
       if (crypt !== activeCrypt) return;
       enemy.attackCooldown = enemy.boss ? 850 : 1200;
@@ -621,7 +926,63 @@ function update(dt) {
   if (elapsed - lastSave > 5000) saveGame();
 }
 
+function drawStump(tree) {
+  context.fillStyle = '#69503a';
+  context.fillRect(tree.x - 9, tree.y + 8, 18, 14);
+  context.fillStyle = '#b08b5e';
+  context.beginPath();
+  context.ellipse(tree.x, tree.y + 8, 9, 5, 0, 0, Math.PI * 2);
+  context.fill();
+}
+
+function drawCampfire() {
+  const { x, y } = overworld.campfire;
+  const flicker = Math.sin(elapsed / 90) * 3;
+  context.fillStyle = 'rgba(255, 190, 90, 0.16)';
+  context.beginPath();
+  context.arc(x, y, 42 + flicker, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = '#69503a';
+  context.lineWidth = 7;
+  context.beginPath();
+  context.moveTo(x - 17, y + 13);
+  context.lineTo(x + 17, y + 5);
+  context.moveTo(x + 17, y + 13);
+  context.lineTo(x - 17, y + 5);
+  context.stroke();
+  for (const [color, size] of [['#e2793f', 1], ['#ffd27a', 0.55]]) {
+    context.fillStyle = color;
+    context.beginPath();
+    context.moveTo(x - 13 * size, y + 6);
+    context.quadraticCurveTo(x - 10 * size, y - 10 * size, x + flicker * size, y - (26 + flicker) * size);
+    context.quadraticCurveTo(x + 13 * size, y - 8 * size, x + 13 * size, y + 6);
+    context.fill();
+  }
+}
+
+function drawAnvil() {
+  const x = overworld.smith.x + 38;
+  const y = overworld.smith.y + 12;
+  context.fillStyle = '#69503a';
+  context.fillRect(x - 10, y, 20, 14);
+  context.fillStyle = '#4c5560';
+  context.fillRect(x - 17, y - 10, 34, 8);
+  context.fillRect(x - 7, y - 3, 14, 5);
+}
+
+function drawActivity() {
+  if (!activity) return;
+  context.fillStyle = '#151a18';
+  context.fillRect(player.x - 24, player.y + 28, 48, 7);
+  context.fillStyle = '#9ce6a0';
+  context.fillRect(player.x - 23, player.y + 29, 46 * Math.min(1, activity.progress / activity.duration), 5);
+}
+
 function drawTree(tree) {
+  if (tree.remaining <= 0) {
+    drawStump(tree);
+    return;
+  }
   context.fillStyle = 'rgba(20, 35, 24, 0.25)';
   context.beginPath();
   context.ellipse(tree.x + 5, tree.y + 15, tree.radius + 8, 10, 0, 0, Math.PI * 2);
@@ -645,14 +1006,18 @@ function drawRock(rock) {
   context.beginPath();
   context.ellipse(rock.x + 4, rock.y + 8, rock.radius + 5, 7, 0, 0, Math.PI * 2);
   context.fill();
-  context.fillStyle = '#7c8580';
+  context.fillStyle = rock.remaining > 0 ? '#7c8580' : '#5f6762';
   context.beginPath();
   context.arc(rock.x, rock.y, rock.radius, 0, Math.PI * 2);
   context.fill();
+  if (rock.remaining <= 0) return;
   context.fillStyle = '#a1a79a';
   context.beginPath();
   context.arc(rock.x - 4, rock.y - 5, rock.radius * 0.55, 0, Math.PI * 2);
   context.fill();
+  context.fillStyle = '#e09a5f';
+  context.fillRect(rock.x + 2, rock.y, 4, 4);
+  context.fillRect(rock.x - 6, rock.y + 3, 3, 3);
 }
 
 function drawEntrance() {
@@ -681,13 +1046,12 @@ function drawEntrance() {
   context.fillText('SUNKEN CRYPT', x, y - 62);
 }
 
-function drawNpc() {
-  const npc = overworld.npc;
+function drawNpc(npc) {
   context.fillStyle = 'rgba(0, 0, 0, 0.25)';
   context.beginPath();
   context.ellipse(npc.x, npc.y + 20, 18, 7, 0, 0, Math.PI * 2);
   context.fill();
-  context.fillStyle = '#8c5b8f';
+  context.fillStyle = npc.color;
   context.beginPath();
   context.moveTo(npc.x - 15, npc.y + 20);
   context.lineTo(npc.x - 10, npc.y - 12);
@@ -815,6 +1179,33 @@ function drawEnemy(enemy) {
     context.rotate(Math.PI / 4);
     context.fillRect(-6, -6, 12, 12);
     context.restore();
+  } else if (enemy.kind === 'mossjaw') {
+    context.fillStyle = '#3f5a37';
+    context.beginPath();
+    context.ellipse(enemy.x, enemy.y, enemy.radius + 9, enemy.radius - 3, 0, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = '#7fae55';
+    for (const [dx, dy, size] of [[-18, -14, 10], [2, -21, 12], [20, -12, 9]]) {
+      context.beginPath();
+      context.arc(enemy.x + dx, enemy.y + dy, size, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.fillStyle = '#ffd27a';
+    context.fillRect(enemy.x - 15, enemy.y - 5, 7, 5);
+    context.fillRect(enemy.x + 8, enemy.y - 5, 7, 5);
+    context.fillStyle = '#1b2418';
+    context.fillRect(enemy.x - 22, enemy.y + 7, 44, 11);
+    context.fillStyle = '#efe7cd';
+    for (let tooth = 0; tooth < 6; tooth += 1) {
+      context.beginPath();
+      context.moveTo(enemy.x - 21 + tooth * 7, enemy.y + 7);
+      context.lineTo(enemy.x - 14 + tooth * 7, enemy.y + 7);
+      context.lineTo(enemy.x - 17.5 + tooth * 7, enemy.y + 15);
+      context.fill();
+    }
+    context.font = 'bold 13px system-ui';
+    context.textAlign = 'center';
+    context.fillText(enemy.name.toUpperCase(), enemy.x, enemy.y - enemy.radius - 28);
   } else if (enemy.kind === 'boss') {
     context.fillStyle = '#292b3d';
     context.beginPath();
@@ -858,7 +1249,7 @@ function drawPlayer() {
     context.arc(x, y, 45, angle - 0.7, angle + 0.7);
     context.stroke();
   }
-  context.fillStyle = '#356b83';
+  context.fillStyle = ARMOURS[player.armour].color;
   context.beginPath();
   context.moveTo(x - 13, y + 18);
   context.lineTo(x - 10, y - 10);
@@ -874,7 +1265,7 @@ function drawPlayer() {
   context.beginPath();
   context.arc(x, y - 25, 10, Math.PI, 0);
   context.fill();
-  context.strokeStyle = '#d9e1df';
+  context.strokeStyle = WEAPONS[player.weapon].color;
   context.lineWidth = 4;
   context.beginPath();
   context.moveTo(x + player.facing.x * 12, y + player.facing.y * 12);
@@ -960,10 +1351,8 @@ function drawOverworld() {
   context.lineCap = 'round';
   context.lineJoin = 'round';
   context.beginPath();
-  context.moveTo(300, 500);
-  context.lineTo(650, 500);
-  context.lineTo(950, 350);
-  context.lineTo(1320, 220);
+  context.moveTo(ROAD[0].x, ROAD[0].y);
+  for (const point of ROAD.slice(1)) context.lineTo(point.x, point.y);
   context.stroke();
   context.strokeStyle = '#c9b77d';
   context.lineWidth = 52;
@@ -978,7 +1367,10 @@ function drawOverworld() {
   for (const tree of overworld.trees) drawTree(tree);
   for (const rock of overworld.rocks) drawRock(rock);
   drawEntrance();
-  drawNpc();
+  drawNpc(overworld.npc);
+  drawNpc(overworld.smith);
+  drawAnvil();
+  drawCampfire();
   drawDummy();
   for (const enemy of overworld.enemies) drawEnemy(enemy);
 }
@@ -1049,14 +1441,16 @@ function drawMessage() {
     context.fillText(`E — ${interaction.label}`, canvas.width / 2, canvas.height - 30);
   }
   if (elapsed < messageUntil) {
+    // The crypt minimap occupies the top right corner.
+    const width = canvas.width - 40 - (mode === 'crypt' ? 200 : 0);
     context.fillStyle = 'rgba(10, 16, 13, 0.9)';
-    context.fillRect(20, 16, canvas.width - 40, 48);
+    context.fillRect(20, 16, width, 48);
     context.strokeStyle = '#8c7647';
-    context.strokeRect(20, 16, canvas.width - 40, 48);
+    context.strokeRect(20, 16, width, 48);
     context.fillStyle = '#f3e9cf';
     context.font = '16px system-ui';
     context.textAlign = 'center';
-    context.fillText(message, canvas.width / 2, 46, canvas.width - 70);
+    context.fillText(message, 20 + width / 2, 46, width - 30);
   }
 }
 
@@ -1068,6 +1462,7 @@ function draw() {
   else drawOverworld();
   drawEffects();
   drawPlayer();
+  drawActivity();
   context.restore();
   if (mode === 'crypt') drawMinimap();
   drawMessage();
@@ -1083,10 +1478,17 @@ function frame(timestamp) {
 }
 
 window.addEventListener('keydown', (event) => {
+  // Leave browser shortcuts alone; macOS also never sends keyup for keys held with Command.
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
   const key = event.key.toLowerCase();
-  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) event.preventDefault();
+  if (!dialogOpen && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) event.preventDefault();
   if (dialogOpen) {
-    if (key === 'escape' || key === 'e' || event.code === 'Space') closeDialog();
+    // Keys still being mashed from combat must not dismiss a dialog before it can be read.
+    if (event.repeat || performance.now() - dialogOpenedAt < 400) {
+      if (key !== 'tab') event.preventDefault();
+      return;
+    }
+    if (key === 'escape' || key === 'e') closeDialog();
     return;
   }
   keys.add(key);
@@ -1094,16 +1496,19 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Space' || key === 'j') attack();
   if (key === 'e') interact();
   if (key === 'q') drinkPotion();
-  if (key === 'escape') closeDialog();
+  if (key === 'f') eatFish();
 });
 
 window.addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener('blur', () => keys.clear());
 canvas.addEventListener('click', attack);
-document.querySelector('#attack-button').addEventListener('click', attack);
-document.querySelector('#interact-button').addEventListener('click', interact);
-document.querySelector('#potion-button').addEventListener('click', drinkPotion);
-document.querySelector('#dialog-close').addEventListener('click', closeDialog);
+for (const [selector, action] of [['#attack-button', attack], ['#interact-button', interact], ['#potion-button', drinkPotion], ['#eat-button', eatFish]]) {
+  document.querySelector(selector).addEventListener('click', (event) => {
+    event.currentTarget.blur();
+    action();
+  });
+}
+ui.dialogClose.addEventListener('click', closeDialog);
 
 loadGame();
 updateObjective();
