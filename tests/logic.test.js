@@ -8,6 +8,7 @@ import {
   findPath,
   generateMaze,
   grantXp,
+  hasLineOfSight,
   targetsInRange,
   xpForNextLevel,
 } from '../src/logic.js';
@@ -50,4 +51,10 @@ test('attacks respect range and damage cannot reduce health below zero', () => {
   assert.deepEqual(targetsInRange(attacker, [near, far]), [near]);
   assert.deepEqual(applyDamage(near, 50), { dealt: 50, defeated: true });
   assert.equal(near.hp, 0);
+});
+
+test('walls block line of sight', () => {
+  const maze = { columns: 3, rows: 2, grid: [[0, 1, 0], [0, 0, 0]] };
+  assert.equal(hasLineOfSight(maze, { x: 50, y: 32 }, { x: 140, y: 32 }), false);
+  assert.equal(hasLineOfSight(maze, { x: 50, y: 96 }, { x: 140, y: 96 }), true);
 });

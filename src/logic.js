@@ -107,6 +107,23 @@ export function isWallAt(maze, x, y, tileSize = TILE_SIZE) {
   return cell.x < 0 || cell.y < 0 || cell.x >= maze.columns || cell.y >= maze.rows || maze.grid[cell.y][cell.x] === 1;
 }
 
+export function hasLineOfSight(maze, from, to, tileSize = TILE_SIZE) {
+  const steps = Math.max(1, Math.ceil(distance(from, to) / (tileSize / 8)));
+  for (let index = 0; index <= steps; index += 1) {
+    const ratio = index / steps;
+    if (isWallAt(maze, from.x + (to.x - from.x) * ratio, from.y + (to.y - from.y) * ratio, tileSize)) return false;
+  }
+  return true;
+}
+
+export function distanceToSegment(point, start, end) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const ratio = lengthSquared === 0 ? 0 : clamp(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared, 0, 1);
+  return distance(point, { x: start.x + dx * ratio, y: start.y + dy * ratio });
+}
+
 export function findPath(maze, start, goal) {
   const startKey = `${start.x},${start.y}`;
   const goalKey = `${goal.x},${goal.y}`;
